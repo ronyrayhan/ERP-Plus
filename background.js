@@ -375,78 +375,75 @@
     });
 
     // Edit Shipping button - Opens individual modals for each selected invoice
-const shippingBtn = document.createElement('button');
-shippingBtn.id = 'edit-shipping-btn';
-shippingBtn.className = 'btn btn-outline-warning btn-sm';
-shippingBtn.innerHTML = '<i class="fas fa-truck"></i> Edit Shipping';
-shippingBtn.disabled = true;
-
-// Attach the new bulk handler **here**, immediately after creation
-shippingBtn.addEventListener('click', () => {
-    const selectedCheckboxes = Array.from(document.querySelectorAll('.invoice-select:checked'));
-    if (!selectedCheckboxes.length) {
-        utils.showNotification('No invoices selected!', 'warning');
-        return;
-    }
-
-    utils.showNotification(`Starting bulk edit for ${selectedCheckboxes.length} invoices...`, 'info');
-
-    // Collect order IDs from currently selected invoices
-    const selectedOrderIds = selectedCheckboxes.map(cb => {
-        const link = cb.closest('tr').querySelector('a[data-href*="/edit-shipping/"]');
-        return link ? link.getAttribute('data-href').match(/\/edit-shipping\/(\d+)/)[1] : null;
-    }).filter(Boolean);
-
-    let i = 0;
-
-    function openNextInvoice() {
-        if (i >= selectedOrderIds.length) {
-            utils.showNotification('Finished editing all selected invoices', 'success');
+    const shippingBtn = document.createElement('button');
+    shippingBtn.id = 'edit-shipping-btn';
+    shippingBtn.className = 'btn btn-outline-warning btn-sm';
+    shippingBtn.innerHTML = '<i class="fas fa-truck"></i> Edit Shipping';
+    shippingBtn.disabled = true;
+    shippingBtn.addEventListener('click', () => {
+        const selectedRows = Array.from(document.querySelectorAll('.invoice-select:checked'))
+            .map(cb => cb.closest('tr'))
+            .filter(row => row.querySelector('a[data-href*="/edit-shipping/"]'));
+            
+        if (!selectedRows.length) {
+            utils.showNotification('No invoices with shipping options selected!', 'warning');
             return;
         }
 
-        const orderId = selectedOrderIds[i];
-        i++;
-
-        // Re-query the row for this orderId in case Laravel refreshed the table
-        const link = document.querySelector(`a[data-href*="/edit-shipping/${orderId}"]`);
-        if (!link) {
-            // Retry if the row/link hasn't appeared yet
-            setTimeout(openNextInvoice, 500);
-            return;
-        }
-
-        utils.showNotification(`Editing invoice ${i} of ${selectedOrderIds.length}`, 'info');
-        link.click();
-
-        const modal = document.querySelector('.view_modal');
-        if (!modal) {
-            // Retry if modal hasn't appeared yet
-            setTimeout(openNextInvoice, 500);
-            return;
-        }
-
-        // Observe modal close
-        const observer = new MutationObserver(mutations => {
-            for (const mutation of mutations) {
-                if (mutation.attributeName === 'style' || mutation.attributeName === 'class') {
-                    const display = modal.style.display;
-                    const isHidden = modal.classList.contains('hidden') || display === 'none' || display === '';
-                    if (isHidden) {
-                        observer.disconnect();
-                        setTimeout(openNextInvoice, 500); // Move to next invoice
-                        break;
-                    }
+        utils.showNotification(`Opening shipping editor for ${selectedRows.length} invoices...`, 'info');
+        
+        let i = 0;
+        let isProcessing = false;
+        
+        function editNext() {
+            if (isProcessing || i >= selectedRows.length) {
+                if (i >= selectedRows.length) {
+                    utils.showNotification('Finished editing shipping for all selected invoices', 'success');
                 }
+                return;
             }
-        });
-
-        observer.observe(modal, { attributes: true, attributeFilter: ['style', 'class'] });
-    }
-
-    openNextInvoice();
-});
-
+            
+            isProcessing = true;
+            const row = selectedRows[i];
+            i++;
+            
+            const shippingLink = row.querySelector('a[data-href*="/edit-shipping/"]');
+            if (!shippingLink) {
+                isProcessing = false;
+                editNext();
+                return;
+            }
+            
+            utils.showNotification(`Editing shipping for invoice ${i} of ${selectedRows.length}`, 'info');
+            shippingLink.click();
+            
+            const modal = document.querySelector('.view_modal');
+            if (!modal) {
+                isProcessing = false;
+                window.invoiceBatchProcessor = setTimeout(editNext, 1000);
+                return;
+            }
+            
+            const observer = new MutationObserver(function(mutations) {
+                mutations.forEach(function(mutation) {
+                    if (mutation.attributeName === 'style' || mutation.attributeName === 'class') {
+                        const display = modal.style.display;
+                        const isHidden = modal.classList.contains('hidden') || display === 'none' || display === '';
+                        
+                        if (isHidden) {
+                            observer.disconnect();
+                            isProcessing = false;
+                            window.invoiceBatchProcessor = setTimeout(editNext, 500);
+                        }
+                    }
+                });
+            });
+            
+            observer.observe(modal, { attributes: true, attributeFilter: ['style', 'class'] });
+        }
+        
+        editNext();
+    });
 
     // Cancel button
     const cancelBtn = document.createElement('button');
@@ -769,3 +766,142 @@ shippingBtn.addEventListener('click', () => {
 
 })();
 
+(function () {
+  // ====== 1. Locate target container ======
+  const targetDiv = document.querySelector(
+    'div[style*="display: flex"][style*="gap: 10px"]'
+  );
+  if (!targetDiv) return;
+
+  // ====== 2. Create UI wrapper ======
+  const wrapper = document.createElement("div");
+  wrapper.style.cssText =
+    "display: flex; flex-direction: column; gap: 10px; margin: 15px 0px; padding: 10px; border-radius: 10px; background: rgb(244, 244, 245); box-shadow: rgba(0, 0, 0, 0.1) 0px 2px 8px;";
+
+  // ====== 3. Create textarea ======
+  const textarea = document.createElement("textarea");
+  textarea.placeholder = "Paste invoice numbers (one per line, comma, or space)";
+  textarea.style.cssText =
+    "width: 100%; height: 80px; padding: 8px; border-radius: 6px; border: 1px solid #ccc;";
+
+ // ====== 4. Create buttons ======
+const selectBtn = document.createElement("button");
+selectBtn.innerText = "Select Invoices";
+selectBtn.style.cssText =
+  "padding: 10px 20px; border-radius: 6px; border: none; background: rgb(59, 130, 246); color: white; cursor: pointer; font-weight: bold; transition: 0.3s;";
+
+const clearBtn = document.createElement("button");
+clearBtn.innerText = "Clear Selection";
+clearBtn.style.cssText =
+  "padding: 10px 20px; border-radius: 6px; border: none; background: rgb(220, 53, 69); color: white; cursor: pointer; font-weight: bold; transition: 0.3s;";
+
+// ====== 4.5 Create button container ======
+const buttonContainer = document.createElement("div");
+buttonContainer.style.cssText = "display: flex; gap: 10px; margin-bottom: 10px; align-items: flex-start;";
+
+// Add buttons to container
+buttonContainer.appendChild(selectBtn);
+buttonContainer.appendChild(clearBtn);
+
+// ====== 5. Create warning box ======
+const warningBox = document.createElement("div");
+warningBox.style.cssText =
+  "color: red; font-size: 13px; font-weight: bold; display: none; white-space: pre-line;";
+
+// ====== 6. Append UI ======
+wrapper.appendChild(textarea);
+wrapper.appendChild(buttonContainer); // Add the container instead of individual buttons
+wrapper.appendChild(warningBox);
+targetDiv.parentNode.insertBefore(wrapper, targetDiv);
+
+  // ====== 7. Helper: Update counter ======
+function updateCounter() {
+    const invoiceRows = document.querySelectorAll("tr[role='row']");
+    const allBoxes = Array.from(invoiceRows)
+        .map(row => row.querySelector("input[type='checkbox']"))
+        .filter(Boolean);
+    const checked = allBoxes.filter(cb => cb.checked);
+
+    const counter = document.querySelector("#selected-counter");
+    if (counter) {
+        counter.textContent = `Selected: ${checked.length}/${allBoxes.length}`;
+    }
+}
+
+
+  // ====== 8. Helper: Clear all selections ======
+  function clearAllSelections() {
+    document.querySelectorAll("tr[role='row']").forEach((tr) => {
+      const checkbox = tr.querySelector("input[type='checkbox']");
+      if (checkbox) checkbox.checked = false;
+      tr.style.backgroundColor = ""; // reset row highlight
+    });
+    warningBox.style.display = "none";
+    updateCounter();
+  }
+
+  // ====== 9. Select button action ======
+  selectBtn.addEventListener("click", () => {
+    clearAllSelections();
+
+    const numbers = textarea.value
+      .split(/[\s,]+/) // split by spaces, commas, or newlines
+      .map((n) => n.trim())
+      .filter(Boolean);
+
+    if (!numbers.length) {
+      alert("Please paste invoice numbers first.");
+      return;
+    }
+
+    let notFound = [];
+
+    numbers.forEach((invoiceNum) => {
+      const row = Array.from(document.querySelectorAll("tr[role='row']")).find(
+        (tr) => {
+          const cells = tr.querySelectorAll("td");
+          return cells.length > 2 && cells[2].textContent.trim() === invoiceNum;
+        }
+      );
+
+      if (row) {
+        const checkbox = row.querySelector("input[type='checkbox']");
+        if (checkbox) {
+          checkbox.checked = true;
+          checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+          row.style.backgroundColor = "#fff8c6"; // highlight selected
+        }
+      } else {
+        notFound.push(invoiceNum);
+      }
+    });
+
+    if (notFound.length) {
+      warningBox.style.display = "block";
+      warningBox.textContent = "⚠️ Not Found: " + notFound.join(", ");
+    } else {
+      warningBox.style.display = "none";
+    }
+
+    updateCounter();
+  });
+
+  // ====== 10. Clear button action ======
+// ====== 10. Clear button action ======
+clearBtn.addEventListener("click", () => {
+    clearAllSelections();
+    textarea.value = ""; // <-- clear textarea
+});
+
+
+  // ====== 11. Live counter update for manual changes ======
+  document.addEventListener("change", (e) => {
+    if (e.target.type === "checkbox") {
+      const row = e.target.closest("tr");
+      if (row) row.style.backgroundColor = e.target.checked ? "#fff8c6" : "";
+      updateCounter();
+    }
+  });
+
+  updateCounter(); // initial call
+})();
